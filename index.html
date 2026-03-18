@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>✦ GestureParticles — Hand-Controlled 3D Art</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Bebas+Neue&family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Three.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- MediaPipe Hands -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+  <style>
+    :root {
+      --bg: #050508;
+      --surface: rgba(255,255,255,0.03);
+      --border: rgba(255,255,255,0.07);
+      --accent: #ff4d6d;
+      --teal: #00f5c4;
+      --gold: #ffd166;
+      --text: #f0f0ff;
+      --dim: #5a5a7a;
+      --font-display: 'Bebas Neue', sans-serif;
+      --font-body: 'Outfit', sans-serif;
+      --font-mono: 'DM Mono', monospace;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); }
+
+    /* CANVAS */
+    #threeCanvas {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+    }
+
+    /* VIDEO (hidden, used for hand tracking) */
+    #webcamVideo {
+      position: fixed;
+      bottom: 120px; right: 20px;
+      width: 200px; height: 150px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      transform: scaleX(-1);
+      z-index: 10;
+      opacity: 0.7;
+      display: none;
+    }
+    #webcamVideo.visible { display: block; }
+
+    /* HAND CANVAS overlay (mirrored) */
+    #handCanvas {
+      position: fixed;
+      bottom: 120px; right: 20px;
+      width: 200px; height: 150px;
+      z-index: 11;
+      border-radius: 8px;
+      display: none;
+      transform: scaleX(-1);
+    }
+    #handCanvas.visible { display: block; }
+
+    /* TOP HUD */
+    #hud-top {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 20;
+      padding: 18px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: linear-gradient(to bottom, rgba(5,5,8,0.9), transparent);
+      pointer-events: none;
+    }
+    .hud-logo {
+      font-family: var(--font-display);
+      font-size: 28px;
+      letter-spacing: 2px;
+      background: linear-gradient(90deg, var(--accent), var(--gold));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hud-status {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--dim);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .status-dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--dim);
+      animation: none;
+    }
+    .status-dot.active {
+      background: var(--teal);
+      box-shadow: 0 0 8px var(--teal);
+      animation: pulse 1.5s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    /* SHAPE SELECTOR */
+    #shape-bar {
+      position: fixed;
+      bottom: 30px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 20;
+      display: flex;
+      gap: 10px;
+      background: rgba(5,5,8,0.85);
+      backdrop-filter: blur(20px);
+      padding: 12px 18px;
+      border: 1px solid var(--border);
+      border-radius: 100px;
+    }
+    .shape-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 10px 18px;
+      border: 1px solid transparent;
+      border-radius: 80px;
+      background: transparent;
+      color: var(--dim);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      cursor: pointer;
+      transition: all 0.25s;
+    }
+    .shape-btn .icon { font-size: 22px; line-height: 1; }
+    .shape-btn:hover { color: var(--text); border-color: var(--border); background: var(--surface); }
+    .shape-btn.active {
+      color: var(--text);
+      border-color: rgba(255,77,109,0.5);
+      background: rgba(255,77,109,0.1);
+      box-shadow: 0 0 20px rgba(255,77,109,0.2);
+    }
+
+    /* SIDE CONTROLS */
+    #controls-panel {
+      position: fixed;
+      right: 24px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .ctrl-btn {
+      width: 48px; height: 48px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: rgba(5,5,8,0.85);
+      backdrop-filter: blur(10px);
+      color: var(--dim);
+      font-size: 18px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s;
+      position: relative;
+    }
+    .ctrl-btn:hover { border-color: var(--teal); color: var(--teal); box-shadow: 0 0 16px rgba(0,245,196,0.2); }
+    .ctrl-btn.active { border-color: var(--teal); color: var(--teal); background: rgba(0,245,196,0.08); }
+    .ctrl-tooltip {
+      position: absolute;
+      right: 58px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: rgba(5,5,8,0.95);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text);
+      white-space: nowrap;
+      border-radius: 4px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    .ctrl-btn:hover .ctrl-tooltip { opacity: 1; }
+
+    /* GESTURE OVERLAY INFO */
+    #gesture-info {
+      position: fixed;
+      top: 80px;
+      left: 28px;
+      z-index: 20;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--dim);
+      line-height: 2;
+      pointer-events: none;
+    }
+    #gesture-info .gesture-line {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    #gesture-info .gesture-key {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 2px 8px;
+      border-radius: 4px;
+      color: var(--teal);
+    }
+    #current-gesture {
+      position: fixed;
+      top: 80px;
+      right: 28px;
+      z-index: 20;
+      font-family: var(--font-display);
+      font-size: 18px;
+      letter-spacing: 2px;
+      color: var(--teal);
+      text-align: right;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+    #current-gesture.show { opacity: 1; }
+
+    /* PARTICLE COUNT */
+    #stats-bar {
+      position: fixed;
+      top: 70px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 20;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--dim);
+      text-align: center;
+      pointer-events: none;
+      letter-spacing: 0.2em;
+    }
+    #stats-bar span { color: var(--gold); }
+
+    /* CAMERA PERMISSION OVERLAY */
+    #cam-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(5,5,8,0.97);
+      backdrop-filter: blur(20px);
+      gap: 20px;
+    }
+    #cam-overlay h2 {
+      font-family: var(--font-display);
+      font-size: 48px;
+      letter-spacing: 4px;
+      background: linear-gradient(135deg, var(--accent), var(--gold));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    #cam-overlay p {
+      font-family: var(--font-body);
+      color: var(--dim);
+      max-width: 420px;
+      text-align: center;
+      line-height: 1.7;
+    }
+    #cam-overlay .btn-cam {
+      padding: 14px 40px;
+      background: var(--accent);
+      border: none;
+      border-radius: 4px;
+      color: white;
+      font-family: var(--font-body);
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.2s, box-shadow 0.2s;
+      clip-path: polygon(8px 0%, 100% 0%, calc(100% - 8px) 100%, 0% 100%);
+    }
+    .btn-cam:hover { transform: translateY(-2px); box-shadow: 0 8px 30px rgba(255,77,109,0.4); }
+    .btn-cam-skip {
+      background: transparent !important;
+      border: 1px solid var(--border) !important;
+      color: var(--dim) !important;
+      margin-top: -8px;
+    }
+    .btn-cam-skip:hover { color: var(--text) !important; border-color: var(--text) !important; }
+
+    .gesture-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      max-width: 500px;
+      margin-top: 8px;
+    }
+    .g-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 14px;
+      border-radius: 8px;
+      text-align: center;
+    }
+    .g-item .g-icon { font-size: 28px; margin-bottom: 6px; }
+    .g-item .g-label { font-family: var(--font-mono); font-size: 10px; color: var(--dim); letter-spacing: 0.1em; }
+
+    /* KEYBOARD HINT */
+    #keyboard-hint {
+      position: fixed;
+      bottom: 100px;
+      left: 28px;
+      z-index: 20;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--dim);
+      line-height: 2;
+      pointer-events: none;
+    }
+    kbd {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 3px;
+      color: var(--gold);
+      font-family: var(--font-mono);
+      font-size: 10px;
+    }
+  </style>
+</head>
+<body>
+
+<!-- CAMERA PERMISSION OVERLAY -->
+<div id="cam-overlay">
+  <h2>GESTURE PARTICLES</h2>
+  <p>A real-time 3D particle system controlled by your hand gestures. Grant camera access to use hand tracking, or explore with mouse/keyboard.</p>
+  <div class="gesture-grid">
+    <div class="g-item"><div class="g-icon">✋</div><div class="g-label">OPEN PALM<br>EXPAND</div></div>
+    <div class="g-item"><div class="g-icon">✊</div><div class="g-label">FIST<br>IMPLODE</div></div>
+    <div class="g-item"><div class="g-icon">☝️</div><div class="g-label">POINT<br>ATTRACT</div></div>
+    <div class="g-item"><div class="g-icon">🤏</div><div class="g-label">PINCH<br>NEXT SHAPE</div></div>
+    <div class="g-item"><div class="g-icon">🖖</div><div class="g-label">PEACE<br>COLOR SHIFT</div></div>
+    <div class="g-item"><div class="g-icon">👋</div><div class="g-label">WAVE<br>FIREWORKS</div></div>
+  </div>
+  <button class="btn-cam" onclick="initCamera()">🎥 Enable Camera</button>
+  <button class="btn-cam btn-cam-skip" onclick="skipCamera()">Continue without camera</button>
+</div>
+
+<!-- THREE.JS CANVAS -->
+<canvas id="threeCanvas"></canvas>
+
+<!-- HAND TRACKING VIDEO -->
+<video id="webcamVideo" playsinline></video>
+<canvas id="handCanvas"></canvas>
+
+<!-- HUD TOP -->
+<div id="hud-top">
+  <div class="hud-logo">GestureParticles</div>
+  <div class="hud-status">
+    <div class="status-dot" id="statusDot"></div>
+    <span id="statusText">DEMO MODE</span>
+  </div>
+</div>
+
+<!-- STATS -->
+<div id="stats-bar">PARTICLES: <span id="particleCount">0</span> · FPS: <span id="fpsCount">60</span></div>
+
+<!-- SHAPE BAR -->
+<div id="shape-bar">
+  <button class="shape-btn active" onclick="setShape('sphere')" data-shape="sphere">
+    <span class="icon">🌐</span><span>SPHERE</span>
+  </button>
+  <button class="shape-btn" onclick="setShape('heart')" data-shape="heart">
+    <span class="icon">💖</span><span>HEART</span>
+  </button>
+  <button class="shape-btn" onclick="setShape('flower')" data-shape="flower">
+    <span class="icon">🌸</span><span>FLOWER</span>
+  </button>
+  <button class="shape-btn" onclick="setShape('saturn')" data-shape="saturn">
+    <span class="icon">🪐</span><span>SATURN</span>
+  </button>
+  <button class="shape-btn" onclick="setShape('fireworks')" data-shape="fireworks">
+    <span class="icon">🎆</span><span>FIREWORKS</span>
+  </button>
+  <button class="shape-btn" onclick="setShape('dna')" data-shape="dna">
+    <span class="icon">🧬</span><span>DNA</span>
+  </button>
+  <button class="shape-btn" onclick="setShape('galaxy')" data-shape="galaxy">
+    <span class="icon">🌌</span><span>GALAXY</span>
+  </button>
+</div>
+
+<!-- SIDE CONTROLS -->
+<div id="controls-panel">
+  <button class="ctrl-btn" id="btnCam" onclick="toggleCamera()">
+    📷<span class="ctrl-tooltip">Toggle Camera</span>
+  </button>
+  <button class="ctrl-btn" onclick="explodeParticles()">
+    💥<span class="ctrl-tooltip">Explode!</span>
+  </button>
+  <button class="ctrl-btn" onclick="implodeParticles()">
+    🌀<span class="ctrl-tooltip">Implode</span>
+  </button>
+  <button class="ctrl-btn" onclick="cycleColors()">
+    🎨<span class="ctrl-tooltip">Cycle Colors</span>
+  </button>
+  <button class="ctrl-btn" onclick="resetParticles()">
+    ↺<span class="ctrl-tooltip">Reset</span>
+  </button>
+</div>
+
+<!-- GESTURE INFO -->
+<div id="gesture-info">
+  <div class="gesture-line">
+    <span class="gesture-key">MOUSE</span> move to orbit
+  </div>
+  <div class="gesture-line">
+    <span class="gesture-key">SCROLL</span> zoom in/out
+  </div>
+  <div class="gesture-line">
+    <span class="gesture-key">1–7</span> switch shapes
+  </div>
+  <div class="gesture-line">
+    <span class="gesture-key">SPACE</span> explode
+  </div>
+  <div class="gesture-line">
+    <span class="gesture-key">C</span> cycle colors
+  </div>
+</div>
+<div id="current-gesture"></div>
+
+<div id="keyboard-hint">
+  <kbd>CLICK</kbd> on canvas to attract particles
+</div>
+
+<script src="src/particles.js"></script>
+<script src="src/gestures.js"></script>
+<script src="src/shapes.js"></script>
+<script src="src/main.js"></script>
+
+</body>
+</html>
